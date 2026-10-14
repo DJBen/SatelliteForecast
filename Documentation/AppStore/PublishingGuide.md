@@ -210,8 +210,49 @@ python3 scripts/capture-widget-home-screenshots.py --output Documentation/AppSto
   this review. Inspect the actual window width separately from device-family
   metadata; a hosted wide canvas does not prove live window resizing.
 
+## Native iPad App Store screenshots
+
+- Use a single native **2064 × 2752** portrait set from iPad Pro 13-inch (M5),
+  uploaded as `APP_IPAD_PRO_3GEN_129`. Apple's required 13-inch set supplies the
+  scaled fallback for smaller iPads; an 11-inch-only set does not satisfy the
+  required iPad slot. Verify current [Apple specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/).
+- Keep generated evidence outside Git in a new version-specific directory, for
+  example `~/Library/Caches/SatelliteForecast/AppStore/2.2.0/2026-10-13-ipad/`.
+  Pass this path explicitly to capture, gallery, and upload scripts.
+- The in-app runner accepts `--simulator <IPAD_UDID> --dimensions 2064 2752
+  --settle 20`. The extra settling interval allows native iPad charts to finish
+  their background rendering. The pass-chart harness also waits for the actual
+  background model to contain the rendered stars before signaling capture.
+  Preserve and compare the locale selection JSONs
+  with the catalogued moments.
+- The screenshot test lets UIKit lay out on the run loop. Synchronous
+  `layoutIfNeeded()` can re-enter native tab-bar trait resolution for localized
+  pushed screens on iPad. Do not reintroduce that forced layout.
+- Prepare a dedicated iPad Home Screen with the medium and large widgets on its
+  first page. The widget runner accepts `--dimensions 2064 2752 --settle 50
+  --complete-onboarding`; the last flag is for a dedicated capture simulator.
+  The actual widgets still load their live observer-specific forecasts. Allow
+  extra startup time on iPad with `--home-settle 120`. Use
+  `--allow-empty-forecast` only for a completed, unexpired no-visible-pass forecast;
+  a setup/refresh placeholder remains a failed visual review.
+- Use the inherited iPhone order: widgets, Home, planetarium, pass chart, pass
+  list, satellites. Inventory only the iPad display set and use the reorder
+  script with `--release-dir <CACHE>`; it validates dimensions and checks that
+  the remote set has not changed since inventory before replacing it.
+- Generate a local review gallery with `scripts/build-store-screenshot-gallery.py
+  --release-dir <CACHE> --output <CACHE>/gallery` using a Python runtime with
+  Pillow. Upload untouched PNGs and verify all ordered MD5 checksums and COMPLETE
+  processing states. Preserve the inherited iPhone sets.
+- A `testFlightInternalTestingOnly=true` export cannot be attached to App Review.
+  Build 30 required a new build number (31) and an App Store eligible export of
+  the same app code. Do not upload the same version/build twice to work around
+  the restriction.
+
 ## Evidence index
 
+- [2.2.0 build 31](2.2.0/build-31/README.md): all eight native iPad screenshot
+  sets, preserved iPhone organization, and verified manual-release App Review
+  submission. Build 31 replaces internal-only build 30 for App Store eligibility.
 - [2.2.0 build 30](2.2.0/build-30/README.md): native iPad layouts, sharper sky
   rendering and consistent action styling. Internal-only First Light TestFlight
   verified VALID / IN_BETA_TESTING on October 13, 2026; external state

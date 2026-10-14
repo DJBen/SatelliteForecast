@@ -32,8 +32,12 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--locales', nargs='+', choices=LOCALES, default=list(LOCALES))
 parser.add_argument('--simulator', default='0D39CA43-2212-46F4-AE51-A38A3DDDB9BC')
 parser.add_argument('--output', type=Path, required=True)
+parser.add_argument('--dimensions', nargs=2, type=int, default=(1320, 2868), metavar=('WIDTH', 'HEIGHT'))
 parser.add_argument('--settle', type=float, default=35, help='seconds to let the app refresh and widgets reload')
+parser.add_argument('--home-settle', type=float, default=45, help='seconds for native Home Screen widgets to render after reboot')
 parser.add_argument('--restore-language', default='en-US')
+parser.add_argument('--complete-onboarding', action='store_true', help='Skip onboarding on a dedicated screenshot simulator')
+parser.add_argument('--allow-empty-forecast', action='store_true', help='Capture a completed, unexpired forecast with no visible passes')
 args = parser.parse_args()
 args.output = args.output.resolve()
 
@@ -68,7 +72,8 @@ try:
         simctl('ui', args.simulator, 'appearance', 'dark')
         simctl('location', args.simulator, 'set', f'{lat},{lon}')
         refresh_started = time.time()
-        simctl('launch', args.simulator, BUNDLE)
+        launch_arguments = ['-hasCompletedOnboarding', 'YES', '-hasCompletedHomeOnboarding', 'YES'] if args.complete_onboarding else []
+        simctl('launch', args.simulator, BUNDLE, *launch_arguments)
         time.sleep(args.settle)
         # The first forecast can take longer while all sky charts are generated.
         # Never publish a setup placeholder just because a fixed delay elapsed.
@@ -83,7 +88,8 @@ try:
                 forecast_file = group_folder / f"widget-forecast-{index['active']}.json"
                 forecast = json.loads(forecast_file.read_text())
                 ready = (forecast_file.stat().st_mtime >= refresh_started
-                         and bool(forecast.get('passes'))
+                         and (bool(forecast.get('passes')) or (args.allow_empty_forecast and 'passes' in forecast))
+                         and forecast.get('expires', 0) + 978307200 > time.time()
                          and abs(forecast.get('latitude', 999) - lat) < 0.1
                          and abs(forecast.get('longitude', 999) - lon) < 0.1)
             except (OSError, ValueError, KeyError, TypeError):
@@ -100,14 +106,14 @@ try:
         simctl('terminate', args.simulator, BUNDLE, check=False)
         reboot(tz)
         simctl('ui', args.simulator, 'appearance', 'dark')
-        time.sleep(45)
+        time.sleep(args.home_settle)
         simctl('status_bar', args.simulator, 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active',
                '--wifiBars', '3', '--cellularMode', 'active', '--cellularBars', '4', '--batteryState', 'discharging', '--batteryLevel', '100')
         time.sleep(6)
         path = folder / '06-widgets.png'
         simctl('io', args.simulator, 'screenshot', str(path), capture=True)
         png = path.read_bytes()
-        if png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>II', png[16:24]) != (1320, 2868):
+        if png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>II', png[16:24]) != tuple(args.dimensions):
             raise RuntimeError(f'{path}: wrong image dimensions')
         print(f'{locale}: captured 06-widgets', flush=True)
 finally:

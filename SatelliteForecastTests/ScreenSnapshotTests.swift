@@ -1332,7 +1332,9 @@ final class ScreenSnapshotTests: XCTestCase {
             "elevation": best.pass.highestIlluminated?.elev ?? 0]
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             .write(to: URL(fileURLWithPath: destination).appendingPathComponent("selection-\(locale).json"))
-        let screens = await fixture.storeScreens(tianhePasses: tiangong.passes, tianheInfo: tiangong.info, featured: featured)
+        let passChartBackground = BackgroundSkyModel(catalog: catalog, renderer: fixture.session.renderer)
+        let screens = await fixture.storeScreens(tianhePasses: tiangong.passes, tianheInfo: tiangong.info,
+            featured: featured, passChartBackground: passChartBackground)
         let selectedScreens = env["STORE_SCREENSHOT_SCREENS"]?.split(separator: ",").map(String.init)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let folder = URL(fileURLWithPath: destination).appendingPathComponent(locale)
@@ -1355,9 +1357,22 @@ final class ScreenSnapshotTests: XCTestCase {
                 .transaction { $0.animation = nil })
             host.setNeedsStatusBarAppearanceUpdate()
             host.view.frame = window.bounds
-            host.view.layoutIfNeeded()
+            // Let UIKit settle its native iPad tab-bar traits on the run loop.
+            // Forcing a synchronous layout can re-enter trait resolution when
+            // a localized tab bar contains a pushed navigation destination.
+            host.view.setNeedsLayout()
             // Allow actual MapKit tiles and actor-rendered star charts to finish.
             try await Task.sleep(for: .seconds(name.hasPrefix("02") || name.hasPrefix("03") ? 15 : 4))
+            if name == "02-pass-chart" {
+                // Wait for the real background model, rather than publishing a
+                // labels-only chart while its dense iPad star catalog loads.
+                for _ in 0..<600 where passChartBackground.state.resources.rasterizedBackgroundSky.isEmpty {
+                    try await Task.sleep(for: .milliseconds(200))
+                }
+                XCTAssertFalse(passChartBackground.state.resources.rasterizedBackgroundSky.isEmpty,
+                    "The App Store pass chart must finish rendering its stars")
+                try await Task.sleep(for: .seconds(2))
+            }
             // The CLI captures the actual simulator screen, including native status/tab bars.
             // Hosted unit tests cannot call XCUIScreen (it requires a UI-test runner).
             let ready = folder.appendingPathComponent("capture-ready.txt")
@@ -1903,7 +1918,8 @@ struct Fixture {
 private struct StoreOverview: SatelliteOverviewView { let content: AnyView; var body: some View { content } }
 
 extension Fixture {
-    func storeScreens(tianhePasses: [PassSnapshots], tianheInfo: SatelliteInfo? = nil, featured: Fixture) async -> [(String, AnyView)] {
+    func storeScreens(tianhePasses: [PassSnapshots], tianheInfo: SatelliteInfo? = nil, featured: Fixture,
+                     passChartBackground: BackgroundSkyModel? = nil) async -> [(String, AnyView)] {
         func next(_ passes: [PassSnapshots]) -> NextPass {
             let visible = passes.first { $0.pass.visibility == .visible }
             let prominent = passes.first { $0.pass.visibility == .visible && ($0.pass.highestIlluminated?.elev ?? 0) > 45 }
@@ -1932,9 +1948,26 @@ extension Fixture {
         // Feature the strongest genuinely illuminated arc in the forecast window.
         let pass = passes.first { $0.pass.visibility == .visible && $0.pass.sunElevationAtTransit < -10 } ?? passes[0]
         // Match the existing north-up chart screenshot with compass tracking off.
-        let passView = factory.pass(.init(passIndex: 0, satelliteInfo: info,
+        let passContext = PassViewContext(passIndex: 0, satelliteInfo: info,
             satelliteCommonName: info.noradIndex == 25544 ? "ISS (ZARYA)" : "CSS (TIANHE)", category: category,
-            julianDateRange: passRange, observer: passObserver, passSnapshots: pass, starManager: catalog, julianDateProvider: passDate), isCompassEnabled: false)
+            julianDateRange: passRange, observer: passObserver, passSnapshots: pass, starManager: catalog, julianDateProvider: passDate)
+        let passView: AnyView
+        if let passChartBackground {
+            passView = AnyView(PassView(viewModel: PassModel(session: session), context: passContext,
+                skyChartFactory: ViewFactory { context in
+                    SkyChart(viewModel: SkyChartModel(state: .init(julianDateOffset: session.debug.config.effectiveOffset),
+                        renderer: session.renderer), context: context,
+                        backgroundSkyViewFactory: ViewFactory {
+                            BackgroundSkyView(viewModel: passChartBackground, context: $0)
+                        })
+                }, passAlarmSettingsFactory: ViewFactory {
+                    PassAlarmSettingsModalView(viewModel: PassAlarmModel(session: session), context: $0)
+                }, detailedPassViewFactory: ViewFactory {
+                    DetailedPassView(context: $0, skyChartFactory: ViewFactory { factory.sky($0) })
+                }, isCompassEnabled: false))
+        } else {
+            passView = AnyView(factory.pass(passContext, isCompassEnabled: false))
+        }
         let detail = AnyView(NavigationStack {
             Color.clear.navigationDestination(isPresented: .constant(true)) {
                 passView

@@ -17,6 +17,8 @@ parser.add_argument('--locales', nargs='+', choices=LOCALES, default=list(LOCALE
 parser.add_argument('--screens', nargs='+', choices=SCREENS, default=SCREENS)
 parser.add_argument('--derived-data', default='/tmp/SatelliteForecast-build')
 parser.add_argument('--simulator', default='0D39CA43-2212-46F4-AE51-A38A3DDDB9BC')
+parser.add_argument('--dimensions', nargs=2, type=int, default=(1320, 2868), metavar=('WIDTH', 'HEIGHT'))
+parser.add_argument('--settle', type=float, default=0, help='Additional seconds for charts and planetarium to render before capture')
 parser.add_argument('--output', type=Path, default=ROOT / 'Documentation/AppStore/1.7.0/screenshots')
 args = parser.parse_args()
 args.output = args.output.resolve()
@@ -34,6 +36,7 @@ try:
             {'key': 'STORE_SCREENSHOT_SCREENS', 'value': ','.join(args.screens)},
             {'key': 'STORE_SCREENSHOT_OUTPUT', 'value': str(args.output)}]
         plan.write_text(json.dumps(data, indent=2) + '\n')
+        subprocess.run(['xcrun', 'simctl', 'ui', args.simulator, 'appearance', 'dark'], check=True)
         subprocess.run(['xcrun', 'simctl', 'status_bar', args.simulator, 'override', '--time', '9:41',
                         '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
                         '--batteryState', 'discharging', '--batteryLevel', '100'], check=True)
@@ -59,9 +62,11 @@ try:
                         if name not in args.screens:
                             raise RuntimeError(f'Unexpected screenshot name: {name}')
                         path = folder / (name + '.png')
+                        if name.startswith(('02', '03', '05')):
+                            time.sleep(args.settle)
                         subprocess.run(['xcrun', 'simctl', 'io', args.simulator, 'screenshot', str(path)], check=True, capture_output=True)
                         png = path.read_bytes()
-                        if png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>II', png[16:24]) != (1320, 2868):
+                        if png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>II', png[16:24]) != tuple(args.dimensions):
                             raise RuntimeError(f'{path}: wrong image dimensions')
                         ready.unlink()
                         captured.append(name)

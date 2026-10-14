@@ -150,3 +150,20 @@ SwiftUI may otherwise substitute a filled symbol in the native tab bar. Build 29
 uses a resolved template bitmap to preserve the outlined unselected bell. The
 existing English “Peak elevation” caption in non-English pass lists remains a
 localization follow-up; the added navigation controls are localized.
+
+## 2.2.0 build 31 native iPad refresh
+
+All six slots were captured in dark mode at 2064 × 2752 on iPad Pro 13-inch
+(M5), for all eight locales. Every selection record exactly matches the reviewed
+build-20 record; observers, time zones, clocks, featured passes and pinned TLEs
+are unchanged. Home retains the illustrative weather fixture above. Widgets
+use current live observer-specific forecasts, including Brazil's genuine
+completed no-visible-pass state at capture time.
+
+Use the widget-first iPhone order and the required 13-inch iPad display set.
+All 48 uploaded images were individually reviewed and verified by ordered
+checksums and COMPLETE processing states. The inherited iPhone sets are
+unchanged. Evidence remains outside Git at
+`~/Library/Caches/SatelliteForecast/AppStore/2.2.0/2026-10-13-ipad/`;
+the release status and capture guidance are in
+[build 31's review notes](2.2.0/build-31/README.md) and the publishing guide.

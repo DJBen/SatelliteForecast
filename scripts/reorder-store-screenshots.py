@@ -3,7 +3,7 @@
 
 The replace script uploads in filename order. When the store order differs (2.0.0 leads
 with the widget slot), use this script instead: it copies the slot PNGs into a temporary
-directory named by position, replaces the locale's APP_IPHONE_67 set, and verifies that
+directory named by position, replaces the locale's inventoried display set, and verifies that
 the remote checksums come back in the requested order and COMPLETE. Locales whose remote
 set already matches are skipped. Only PREPARE_FOR_SUBMISSION and DEVELOPER_REJECTED drafts are touched.
 """
@@ -12,6 +12,7 @@ import hashlib
 import json
 import pathlib
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -53,11 +54,19 @@ results = {}
 for loc in inv['locales']:
     if args.locales and loc not in args.locales:
         continue
-    want = [hashlib.md5((shots / loc / f'{slot}.png').read_bytes()).hexdigest() for slot in order]
+    files = [shots / loc / f'{slot}.png' for slot in order]
+    for path in files:
+        png = path.read_bytes()
+        if png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>II', png[16:24]) != (inv['width'], inv['height']):
+            raise RuntimeError(f'{path}: invalid PNG or dimensions')
+    want = [hashlib.md5(path.read_bytes()).hexdigest() for path in files]
     current = remote(loc)
     if [c for c, _ in current] == want and all(st == 'COMPLETE' for _, st in current):
         print(f'{loc}: already matches', flush=True)
         continue
+    inventoried = [s['checksum'] for s in inv['locales'][loc]['screenshots']]
+    if [c for c, _ in current] != inventoried:
+        raise RuntimeError(f'{loc}: remote screenshots changed since inventory; re-inspect before replacing')
     print(f'{loc}: {"replacing" if args.apply else "would replace"} {len(order)} images in store order', flush=True)
     if not args.apply:
         continue
