@@ -78,6 +78,9 @@ targets. The guide is a procedure, not standing authorization to publish.
    `release-notes.json` and apply each locale with `asc localizations update --version
    <VERSION_ID> --locale <L> --whats-new <TEXT>` from a subprocess argument list, then read
    the lengths back with `asc localizations list`.
+   When the user requests automatic release, use `--release-type AFTER_APPROVAL`
+   and verify the saved value with `asc versions list`; compact `versions view`
+   output does not expose the release type.
 7. **Inventory before touching screenshots.** Build a fresh `existing-inventory.json` from
    `asc localizations list --version <VERSION_ID>` and `asc screenshots list
    --version-localization <LOCALIZATION_ID>` per locale (see the 2.0.0 file for the

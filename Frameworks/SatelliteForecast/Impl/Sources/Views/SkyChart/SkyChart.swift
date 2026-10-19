@@ -13,6 +13,7 @@ import SatelliteForecast
 import StarryNight
 import BTree
 import CoreMotion
+import SolarSystem
 
 /// A state used in a single sky chart view
 public struct SkyChartViewState: Equatable {
@@ -72,71 +73,68 @@ public struct SkyChart<ConstellationLabel: View, BackgroundAnnotationView: View>
         self.backgroundSkyViewFactory = backgroundSkyViewFactory
     }
 
-    @ViewBuilder private var passInfoLabels: some View {
-        if context.configs.showPassInfoLabels {
-            GeometryReader { geometry in
-                let rect = geometry.frame(in: .local)
+    private func orbitSegments(in rect: CGRect) -> [PassAnnotationLayout.Segment] {
+        let points = context.passSnapshots.snapshots.map {
+            SkyChartUtils.point(at: AziEle($0.position.azim, $0.position.elev), rect: rect)
+        }
+        return zip(points, points.dropFirst()).map { PassAnnotationLayout.Segment(start: $0, end: $1) }
+    }
 
-                ZStack {
-                    // Rise label
-                    SkyChartPassLabel(
-                        snapshotPair: context.passSnapshots.notableSnapshots.rise,
-                        rect: rect,
-                        modifierFactory: PassLabelModifier.init(rotationAngle:)
-                    ) {
-                        Text(verbatim:
-                            """
-                            ↑ \(SkyChartUtils.labelDateFormatter.string(from: Date(julianDate: context.passSnapshots.pass.rise.julianDate)))
-                            """
-                        )
-                    }
+    private func planetLabelObstacles(in rect: CGRect) -> [CGRect] {
+        let date = backgroundSkyJulianDateKey ?? context.passSnapshots.pass.rise.julianDate.roundJulianDate(.toMins(1))
+        let sun = SkyChartAtmosphere.sun(observer: context.observer, julianDate: date)
+        return context.configs.backgroundSkyConfigs.visibleBodies.compactMap { body in
+            guard body.visible(sunElevation: sun.elev) else { return nil }
+            let coordinate = body == .moon ? MoonAppearance.coordinate(julianDate: date, observer: context.observer)
+                : azel(time: Date(julianDate: date), site: LatLon(context.observer), cele: RADec(body.eci(julianDay: date)))
+            guard coordinate.elev >= 0 else { return nil }
+            let center = SkyChartUtils.point(at: coordinate, rect: rect)
+            let bodyView = PlanetaryBodyView(planetaryBody: body,
+                label: context.configs.backgroundSkyConfigs.bodySymbol,
+                magFunction: context.configs.backgroundSkyConfigs.starMagToDisplayRadiusMappingFunction,
+                referenceDate: date, observer: context.observer, sunElevation: sun.elev)
+            return bodyView.labelExclusionRect(at: center, in: rect)
+        }
+    }
 
-                    // Set label
-                    SkyChartPassLabel(
-                        snapshotPair: context.passSnapshots.notableSnapshots.set,
-                        rect: rect,
-                        modifierFactory: PassLabelModifier.init(rotationAngle:)
-                    ) {
-                        Text(verbatim:
-                            """
-                            ↓ \(SkyChartUtils.labelDateFormatter.string(from: Date(julianDate: context.passSnapshots.pass.set.julianDate)))
-                            """
-                        )
-                    }
+    func passAnnotationPlacements(in rect: CGRect) -> [PassAnnotationLayout.Placement] {
+        guard min(rect.width, rect.height) >= 280 else { return [] }
+        var layout = PassAnnotationLayout(bounds: rect.insetBy(dx: 4, dy: 4),
+            occupied: planetLabelObstacles(in: rect), path: orbitSegments(in: rect), circular: true)
+        let font = PassAnnotation.font(detailed: context.configs.showPassInfoLabels)
+        return PassAnnotation.events(for: context.passSnapshots.pass, includeHorizon: context.configs.showPassInfoLabels)
+            .compactMap { event in
+                guard event.position.elev >= 0 || event.id < -1 else { return nil }
+                let anchor = SkyChartUtils.point(at: AziEle(event.position.azim, event.position.elev), rect: rect)
+                return layout.place(id: event.id, size: event.size(font: font), near: anchor)
+            }
+    }
 
-                    // Transit label
-                    SkyChartPassLabel(
-                        snapshotPair: context.passSnapshots.notableSnapshots.transit,
-                        rect: rect,
-                        modifierFactory: PassLabelModifier.init(rotationAngle:)
-                    ) {
-                        Text(verbatim:
-                            """
-                            ∠\(SkyChartUtils.labelAngleFormatter.string(from: NSNumber(value: context.passSnapshots.pass.culmination.elev))!)° \(SkyChartUtils.labelDateFormatter.string(from: Date(julianDate: context.passSnapshots.pass.culmination.julianDate)))
-                            """
-                        )
+    /// Pass events reserve their boxes before the background's star/constellation labels.
+    private var passInfoLabels: some View {
+        GeometryReader { geometry in
+            let rect = geometry.frame(in: .local)
+            let events = PassAnnotation.events(for: context.passSnapshots.pass, includeHorizon: context.configs.showPassInfoLabels)
+            let font = PassAnnotation.font(detailed: context.configs.showPassInfoLabels)
+            ForEach(passAnnotationPlacements(in: rect)) { placement in
+                if let event = events.first(where: { $0.id == placement.id }) {
+                    Path { path in
+                        path.move(to: placement.anchor)
+                        path.addLine(to: CGPoint(x: placement.rect.midX, y: placement.rect.midY))
                     }
-
-                    // Illumination change labels
-                    ForEach(context.passSnapshots.notableSnapshots.illuminationChanges, id: \.change.datePosition) { illuminationChanges in
-                        SkyChartPassLabel(
-                            snapshotPair: illuminationChanges.snapshots,
-                            rect: rect,
-                            modifierFactory: PassLabelModifier.init(rotationAngle:)
-                        ) {
-                            Text(
-                                SkyChartPassLabel<PassLabelModifier, Text>.textForIlluminationChange(
-                                    illuminationChanges.change,
-                                    dateFormatter: SkyChartUtils.labelDateFormatter
-                                )
-                            )
-                        }
-                    }
+                    .stroke(AppTheme.muted.opacity(0.75), lineWidth: 0.75)
+                    Circle().fill(AppTheme.accent).frame(width: 4, height: 4).position(placement.anchor)
+                    Text(verbatim: event.text)
+                        .font(Font(font))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(AppTheme.text)
+                        .frame(width: placement.rect.width, height: placement.rect.height)
+                        .background(AppTheme.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 8))
+                        .position(x: placement.rect.midX, y: placement.rect.midY)
                 }
-                .blurEffectStyle(colorScheme == .light ? .systemMaterialDark : .systemMaterialLight)
-                .vibrancyEffectStyle(.fill)
             }
         }
+        .allowsHitTesting(false)
     }
 
     private var rasterizedSatellitePath: UIImage? {
@@ -217,11 +215,12 @@ public struct SkyChart<ConstellationLabel: View, BackgroundAnnotationView: View>
                         $0.julianDate <= context.passSnapshots.pass.set.julianDate && $0.position.elev >= 0
                     }
                     let stride = max(1, samples.count / 80)
-                    return samples.enumerated().compactMap { index, sample in
+                    let pathZones = samples.enumerated().compactMap { index, sample -> CGRect? in
                         guard index % stride == 0 else { return nil }
                         let point = SkyChartUtils.point(at: AziEle(sample.position.azim, sample.position.elev), rect: rect)
                         return CGRect(x: point.x - 8, y: point.y - 8, width: 16, height: 16)
                     }
+                    return pathZones + passAnnotationPlacements(in: rect).map { $0.rect.insetBy(dx: -6, dy: -5) }
                 }
             )
         )
@@ -239,7 +238,11 @@ public struct SkyChart<ConstellationLabel: View, BackgroundAnnotationView: View>
                     pass: context.passSnapshots.pass,
                     observer: context.observer,
                     julianDateOffset: viewModel.state.julianDateOffset
-                )
+                ),
+                labelExclusionZones: { rect in
+                    planetLabelObstacles(in: rect) + passAnnotationPlacements(in: rect).map(\.rect)
+                },
+                passPath: orbitSegments(in:)
             ).clipShape(Circle())
         )
         .onLoad {
@@ -322,8 +325,12 @@ extension SkyChartPassLabel {
         _ change: Pass.Illumination.Change,
         dateFormatter: DateFormatter
     ) -> String {
+        // DateFormatter rounds sub-millisecond values up; the timeline's Date.FormatStyle
+        // truncates them. Julian-date conversion can land just below a whole second.
+        let date = Date(julianDate: change.datePosition.julianDate)
+        let time = dateFormatter.string(from: Date(timeIntervalSince1970: floor(date.timeIntervalSince1970)))
         switch change {
-        case let .entersShadow(datePosition):
+        case .entersShadow:
             let format = NSLocalizedString(
                 "SkyChartPassLabel.text.illuminationChange.entersShadow",
                 tableName: nil,
@@ -334,8 +341,8 @@ extension SkyChartPassLabel {
                     """,
                 comment: "The pass label format text of an illumination change: enters shadow"
             )
-            return String(format: format, dateFormatter.string(from: Date(julianDate: datePosition.julianDate)))
-        case let .exitsShadow(datePosition):
+            return String(format: format, time)
+        case .exitsShadow:
             let format = NSLocalizedString(
                 "SkyChartPassLabel.text.illuminationChange.exitsShadow",
                 tableName: nil,
@@ -346,7 +353,7 @@ extension SkyChartPassLabel {
                     """,
                 comment: "The pass label format text of an illumination change: exits shadow"
             )
-            return String(format: format, dateFormatter.string(from: Date(julianDate: datePosition.julianDate)))
+            return String(format: format, time)
         }
     }
 }

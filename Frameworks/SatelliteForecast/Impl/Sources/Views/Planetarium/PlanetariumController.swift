@@ -174,6 +174,9 @@ struct PlanetariumLiveSatellite {
     private var panOffset = SIMD2<Double>.zero
     private var motionRoll = 0.0
     private var satelliteTrack: PlanetariumSatelliteTrack?
+    private var passAnnotations: [(event: PassAnnotation, texture: MTLTexture)] = []
+    private(set) var visiblePassAnnotationIDs: [Int] = []
+    private(set) var visiblePassAnnotationRects: [CGRect] = []
     private var satelliteDirection = SIMD3<Float>(0, 0, -1)
     private var satelliteVisible = false
     private var satelliteIlluminated = true
@@ -260,6 +263,11 @@ struct PlanetariumLiveSatellite {
         satelliteTrack = try? PlanetariumSatelliteTrack(info: context.satelliteInfo, observer: context.observer,
                                                        range: pass.rise.julianDate...pass.set.julianDate)
         renderer?.setPass(satelliteTrack?.vertices ?? [])
+        passAnnotations = PassAnnotation.events(for: pass).compactMap { event in
+            guard let texture = renderer?.texture(Self.passAnnotationImage(event)) else { return nil }
+            return (event, texture)
+        }
+        view.accessibilityValue = passAnnotations.map { $0.event.text }.joined(separator: "; ")
         satelliteLabel = renderer?.texture(Self.labelImage(context.satelliteCommonName, color: MoonstonePalette.uiColor(MoonstonePalette.accentHex)))
         let culmination = pass.culmination
         azimuth = culmination.azim; elevation = min(65, max(15, culmination.elev - 12))
@@ -767,12 +775,56 @@ struct PlanetariumLiveSatellite {
             sprite.options = SIMD4(0, Float(texture.height) / Float(texture.width), rotation, adaptiveLabel ? 3 : (planet ? 2 : (overlay ? 1 : 0)))
             sprites.append((sprite, texture))
         }
+        // Reserve pass annotations and the projected track before admitting sky names.
+        let track = satelliteTrack ?? selectedLiveTrack
+        let projectedTrack: [PassAnnotationLayout.Segment] = track.map { track in
+            zip(track.samples, track.samples.dropFirst()).compactMap { a, b in
+                guard let start = projected(a.direction, margin: 300),
+                      let end = projected(b.direction, margin: 300) else { return nil }
+                return PassAnnotationLayout.Segment(start: start, end: end)
+            }
+        } ?? []
+        let pathZones = projectedTrack.map { segment in
+            CGRect(x: min(segment.start.x, segment.end.x), y: min(segment.start.y, segment.end.y),
+                width: abs(segment.end.x - segment.start.x), height: abs(segment.end.y - segment.start.y))
+                .insetBy(dx: -7, dy: -7)
+        }
         var bodyLabelRects: [CGRect] = []
+        let diskObstacles = planets.compactMap { body -> CGRect? in
+            guard let point = projected(body.direction) else { return nil }
+            let focal = view.bounds.height / (2 * tan(fieldOfView * .pi / 360))
+            let radius = max(12, body.moon ? focal * 0.009 / 2 : focal * body.angularDiameter / 2)
+            return CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
+        }
+        var annotationLayout = PassAnnotationLayout(bounds: view.bounds.inset(by: UIEdgeInsets(
+            top: max(92, view.safeAreaInsets.top + 64), left: 12,
+            bottom: max(150, view.safeAreaInsets.bottom + 120), right: 12)), occupied: diskObstacles, path: projectedTrack)
+        visiblePassAnnotationIDs = []
+        visiblePassAnnotationRects = []
+        for (event, texture) in passAnnotations {
+            let direction = PlanetariumGeometry.direction(azimuth: event.position.azim, elevation: event.position.elev)
+            guard let anchor = projected(direction),
+                  let placement = annotationLayout.place(id: event.id,
+                    size: CGSize(width: CGFloat(texture.width) / 2, height: CGFloat(texture.height) / 2), near: anchor) else { continue }
+            append(direction, markerTexture, width: 9, overlay: true)
+            append(screenDirection(at: CGPoint(x: placement.rect.midX, y: placement.rect.midY)), texture,
+                width: placement.rect.width, overlay: true)
+            visiblePassAnnotationIDs.append(event.id)
+            visiblePassAnnotationRects.append(placement.rect)
+        }
+        bodyLabelRects = annotationLayout.occupied
         func appendBodyLabel(_ direction: SIMD3<Float>, _ texture: MTLTexture?, width: CGFloat, fadesTowardEdge: Bool = false, adaptiveColor: Bool = false) {
             guard let texture, let center = projected(direction) else { return }
             let height = width * CGFloat(texture.height) / CGFloat(texture.width)
-            let rect = CGRect(x: center.x-width/2, y: center.y-height/2, width: width, height: height).insetBy(dx: -4, dy: -3)
-            guard view.bounds.contains(rect), !bodyLabelRects.contains(where: { $0.intersects(rect) }) else { return }
+            let offsets = [CGPoint.zero, CGPoint(x: 0, y: -height - 14), CGPoint(x: 0, y: height + 14),
+                CGPoint(x: -width - 12, y: 0), CGPoint(x: width + 12, y: 0)]
+            guard let rect = offsets.lazy.map({ offset in
+                CGRect(x: center.x + offset.x - width/2, y: center.y + offset.y - height/2,
+                    width: width, height: height).insetBy(dx: -4, dy: -3)
+            }).first(where: { rect in
+                view.bounds.contains(rect) && !bodyLabelRects.contains(where: { $0.intersects(rect) }) &&
+                    !projectedTrack.contains(where: { PassAnnotationLayout.intersects($0, rect: rect) })
+            }) else { return }
             bodyLabelRects.append(rect)
             var opacity: Float = 1
             if fadesTowardEdge {
@@ -783,7 +835,8 @@ struct PlanetariumLiveSatellite {
                 opacity = Float(1 - 0.8 * SkyChartAtmosphere.transition(0.15, 1, Double(distance)))
             }
             // Sprite textures are premultiplied: fade RGB and alpha together.
-            append(direction, texture, width: width, tint: SIMD4(repeating: opacity), adaptiveLabel: adaptiveColor)
+            append(screenDirection(at: CGPoint(x: rect.midX, y: rect.midY)), texture,
+                width: width, tint: SIMD4(repeating: opacity), adaptiveLabel: adaptiveColor)
         }
         for (direction, texture) in cardinals { append(direction, texture, width: 20) }
         for body in planets {
@@ -871,7 +924,7 @@ struct PlanetariumLiveSatellite {
                 return .init(id: star.id, rect: CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height))
             }
             let placements = starLabelLayout.layout(candidates, bounds: view.bounds,
-                obstacles: bodyLabelRects, budget: budget, time: animationClock())
+                obstacles: bodyLabelRects + pathZones, budget: budget, time: animationClock())
             for placement in placements {
                 guard let direction = labelDirections[placement.id] else { continue }
                 append(direction, starLabelTextures[placement.id], width: placement.rect.width,
@@ -898,6 +951,14 @@ struct PlanetariumLiveSatellite {
         let y = simd_dot(direction, up) / (z * tangent)
         let point = CGPoint(x: CGFloat(x + 1) * view.bounds.width / 2, y: CGFloat(1 - y) * view.bounds.height / 2)
         return view.bounds.insetBy(dx: -margin, dy: -margin).contains(point) ? point : nil
+    }
+
+    private func screenDirection(at point: CGPoint) -> SIMD3<Float> {
+        let tangent = Float(tan(fieldOfView * .pi / 360))
+        let aspect = Float(view.bounds.width / max(1, view.bounds.height))
+        let x = Float(point.x / max(1, view.bounds.width) * 2 - 1)
+        let y = Float(1 - point.y / max(1, view.bounds.height) * 2)
+        return simd_normalize(forward + right * x * tangent * aspect + up * y * tangent)
     }
 
     func setOverlays(labels: Bool, lines: Bool) {
@@ -1266,6 +1327,18 @@ struct PlanetariumLiveSatellite {
         let format = UIGraphicsImageRendererFormat(); format.scale = 2
         return UIGraphicsImageRenderer(size: CGSize(width: ceil(size.width) + 8, height: ceil(font.lineHeight) + 4), format: format).image { _ in
             (title as NSString).draw(at: CGPoint(x: 4, y: 2), withAttributes: attributes)
+        }
+    }
+    private static func passAnnotationImage(_ event: PassAnnotation) -> UIImage {
+        let font = PassAnnotation.font(detailed: true)
+        let size = event.size(font: font)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 2
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            MoonstonePalette.uiColor(MoonstonePalette.surfaceHex).withAlphaComponent(0.94).setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8).fill()
+            let paragraph = NSMutableParagraphStyle(); paragraph.alignment = .center
+            (event.text as NSString).draw(in: CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 6),
+                withAttributes: [.font: font, .foregroundColor: UIColor.white, .paragraphStyle: paragraph])
         }
     }
     private static func glowImage() -> UIImage {

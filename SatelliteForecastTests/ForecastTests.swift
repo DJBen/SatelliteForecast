@@ -829,6 +829,127 @@ final class ForecastTests: XCTestCase {
         }
     }
 
+    func testShadowPathPreservesColorAndDashesAcrossEveryBoundary() throws {
+        func render(_ states: [Bool]) throws -> [UInt8] {
+            let xs: [Double] = [10, 50, 90, 110, 150, 190]
+            let track = zip(xs, states).map { x, illuminated in
+                WidgetSkyPoint(azimuth: x < 100 ? 90 : 270,
+                    elevation: 90 - abs(x - 100) * 0.9, illuminated: illuminated)
+            }
+            var bytes = [UInt8](repeating: 0, count: 200 * 200 * 4)
+            try bytes.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 200, height: 200,
+                    bitsPerComponent: 8, bytesPerRow: 800, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.setShouldAntialias(false)
+                SkyPassPathRenderer.draw(in: context, rect: CGRect(x: 0, y: 0, width: 200, height: 200),
+                    track: track, lineWidth: 2, illuminatedColor: .red, unlitColor: .blue)
+            }
+            return bytes
+        }
+        func pixel(_ bytes: [UInt8], _ x: Int, _ y: Int = 100) -> [UInt8] {
+            let offset = (y * 200 + x) * 4
+            return Array(bytes[offset..<(offset + 4)])
+        }
+        // Entry, exit, and a pass with both transitions. Test actual rendered colors,
+        // gaps and boundary rings so a monochrome or continuously solid path fails.
+        for states in [[true, true, true, false, false, false],
+                       [false, false, false, true, true, true],
+                       [false, true, true, true, false, false]] {
+            let bytes = try render(states)
+            let litRange = states[0] ? 15..<75 : (states[5] ? 120..<185 : 60..<80)
+            XCTAssertTrue(litRange.allSatisfy { pixel(bytes, $0)[0] > 200 })
+            let shadowRange = states[0] || !states[5] ? 125..<180 : 15..<75
+            XCTAssertTrue(shadowRange.contains { pixel(bytes, $0)[2] > 200 })
+            XCTAssertTrue(shadowRange.contains { pixel(bytes, $0)[3] == 0 })
+            for index in 1..<states.count where states[index] != states[index - 1] {
+                let xs = [10, 50, 90, 110, 150, 190]
+                let x = xs[states[index] ? index : index - 1]
+                XCTAssertGreaterThan(pixel(bytes, x, 103)[0], 200, "Missing boundary ring")
+            }
+        }
+        let lit = try render(Array(repeating: true, count: 6))
+        XCTAssertTrue((15..<185).allSatisfy { pixel(lit, $0)[0] > 200 })
+        let unlit = try render(Array(repeating: false, count: 6))
+        XCTAssertFalse((15..<185).contains { pixel(unlit, $0)[0] > 0 })
+        XCTAssertTrue((15..<185).contains { pixel(unlit, $0)[2] > 200 })
+    }
+
+    func testDarkChartIlluminationColorsRemainDistinct() {
+        let traits = UITraitCollection(userInterfaceStyle: .dark)
+        let lit = SkyChartTheme.satellitePathColor(illuminated: true, traitCollection: traits).resolvedColor(with: traits)
+        let shadow = SkyChartTheme.satellitePathColor(illuminated: false, traitCollection: traits).resolvedColor(with: traits)
+        var lr: CGFloat = 0, lg: CGFloat = 0, lb: CGFloat = 0, la: CGFloat = 0
+        var sr: CGFloat = 0, sg: CGFloat = 0, sb: CGFloat = 0, sa: CGFloat = 0
+        lit.getRed(&lr, green: &lg, blue: &lb, alpha: &la)
+        shadow.getRed(&sr, green: &sg, blue: &sb, alpha: &sa)
+        XCTAssertGreaterThan(sqrt(pow(lr - sr, 2) + pow(lg - sg, 2) + pow(lb - sb, 2)), 0.3,
+            "Shadow paths must not regress to almost the same color as sunlit paths")
+    }
+
+    func testShadowLabelDoesNotRoundIntoTheNextSecond() {
+        let formatter = DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "HH:mm:ss"
+        let position = Pass.DatePosition(julianDate: Date(timeIntervalSince1970: 1000.9999).julianDate,
+            azim: 90, elev: 30)
+        for change in [Pass.Illumination.Change.entersShadow(position), .exitsShadow(position)] {
+            let label = SkyChartPassLabel<PassLabelModifier, Text>.textForIlluminationChange(change, dateFormatter: formatter)
+            XCTAssertTrue(label.hasSuffix("00:16:40"), label)
+        }
+    }
+
+    func testPassAnnotationBoxesAvoidEachOtherAndTheWholeOrbitSegment() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 440, height: 956)
+        // Endpoints lie outside the label: endpoint-only collision checks would miss it.
+        let crossing = PassAnnotationLayout.Segment(start: CGPoint(x: -100, y: 400), end: CGPoint(x: 600, y: 400))
+        XCTAssertTrue(PassAnnotationLayout.intersects(crossing, rect: CGRect(x: 200, y: 390, width: 80, height: 30)))
+        XCTAssertFalse(PassAnnotationLayout.intersects(crossing, rect: CGRect(x: 200, y: 450, width: 80, height: 30)))
+        for frame in 0..<120 {
+            let shift = CGFloat(sin(Double(frame) / 10) * 20)
+            var layout = PassAnnotationLayout(bounds: bounds,
+                occupied: [CGRect(x: 140, y: 310, width: 100, height: 45)], path: [crossing])
+            let first = try XCTUnwrap(layout.place(id: 0, size: CGSize(width: 130, height: 42),
+                near: CGPoint(x: 210 + shift, y: 400)))
+            let second = try XCTUnwrap(layout.place(id: 1, size: CGSize(width: 130, height: 42),
+                near: CGPoint(x: 225 + shift, y: 405)))
+            XCTAssertFalse(first.rect.intersects(second.rect))
+            for placed in [first, second] {
+                XCTAssertTrue(bounds.contains(placed.rect))
+                XCTAssertFalse(PassAnnotationLayout.intersects(crossing, rect: placed.rect.insetBy(dx: -5, dy: -4)))
+                XCTAssertFalse(placed.rect.intersects(CGRect(x: 140, y: 310, width: 100, height: 45)))
+            }
+        }
+        var tiny = PassAnnotationLayout(bounds: CGRect(x: 0, y: 0, width: 50, height: 50))
+        XCTAssertNil(tiny.place(id: 0, size: CGSize(width: 130, height: 42), near: CGPoint(x: 25, y: 25)))
+        var round = PassAnnotationLayout(bounds: CGRect(x: 0, y: 0, width: 338, height: 338), circular: true)
+        let placed = try XCTUnwrap(round.place(id: 0, size: CGSize(width: 130, height: 42), near: CGPoint(x: 330, y: 169)))
+        for x in [placed.rect.minX, placed.rect.maxX] {
+            for y in [placed.rect.minY, placed.rect.maxY] {
+                XCTAssertLessThan(hypot(x - 169, y - 169), 169, "Keep labels away from the compass ring")
+            }
+        }
+    }
+
+    func testPassAnnotationsAlwaysIncludeTheActualHighestPoint() {
+        let original = pass(at: date)
+        let annotations = PassAnnotation.events(for: original)
+        XCTAssertEqual(annotations.first(where: { $0.id == -1 })?.position, original.culmination)
+        XCTAssertFalse(annotations.contains { $0.id == -2 || $0.id == -3 })
+        XCTAssertEqual(PassAnnotation.events(for: original, includeHorizon: true).filter { $0.id < -1 }.count, 2)
+    }
+
+    func testPlanetLabelClearanceFollowsTheNameSide() {
+        let view = PlanetaryBodyView(planetaryBody: .saturn, label: .text, magFunction: .default,
+            referenceDate: date.julianDate, observer: observer, sunElevation: -20)
+        let bounds = CGRect(x: 0, y: 0, width: 338, height: 338)
+        let left = view.labelExclusionRect(at: CGPoint(x: 30, y: 180), in: bounds)
+        let right = view.labelExclusionRect(at: CGPoint(x: 308, y: 180), in: bounds)
+        XCTAssertGreaterThan(left.maxX - 30, 30 - left.minX)
+        XCTAssertGreaterThan(308 - right.minX, right.maxX - 308)
+        XCTAssertLessThan(left.width, 100, "Do not reserve ghost text on the other side")
+    }
+
     func testMilkyWayRasterKeepsRetinaDetailWithBoundedMemory() async throws {
         let observer = LatLonAlt(37.49, -122.23, 0)
         let images = await Task.detached {

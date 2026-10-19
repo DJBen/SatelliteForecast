@@ -471,3 +471,15 @@ constellation labels. Its reference sky remains at pass culmination while the
 satellite animates at 40×, preventing background renders from being cancelled by
 the replay clock. This remains the existing `onboarding` screen and adds no events,
 parameters or operation timers; routine Debug and XCTest telemetry stays suppressed.
+
+Sky-chart shadow entry/exit labels adapt to the rendered chart diameter. The
+illumination colors, dashed shadow segments and boundary markers add no screens,
+events, parameters or operation timers; existing measurement boundaries are unchanged.
+
+The live orbit globe remains expanded in the station pass list. Removing its
+disclosure control adds no events or screens and leaves pass-loading timers unchanged.
+
+Pass annotations share shadow boundaries and the highest-point position/time
+between the chart and planetarium. Screen-space label placement and smaller
+chart arrows add no telemetry or screen changes. Camera directions, annotation
+positions and collision decisions remain local rendering state.

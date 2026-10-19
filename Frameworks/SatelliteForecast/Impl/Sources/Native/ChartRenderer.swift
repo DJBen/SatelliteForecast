@@ -72,7 +72,7 @@ public actor ChartRenderer {
             in: .module,
             compatibleWith: nil
           )!,
-          arrowSize: quality == .preview ? 8 : 16
+          arrowSize: quality == .preview ? 6 : 12
         )
       )
     }

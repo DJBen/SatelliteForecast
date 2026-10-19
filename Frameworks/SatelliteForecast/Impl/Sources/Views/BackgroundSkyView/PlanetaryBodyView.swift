@@ -32,6 +32,32 @@ struct PlanetaryBodyView: View {
         return magFunction.apply(apparentMagnitude ?? 0)
     }
 
+    /// Match the disk and the name's actual side instead of blocking an oversized
+    /// area on both sides; pass labels can then use nearby free space.
+    func labelExclusionRect(at point: CGPoint, in rect: CGRect) -> CGRect {
+        let radius = displayRadius
+        let disk = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
+        guard label != .none else { return disk.insetBy(dx: -6, dy: -6) }
+        let title: String
+        switch planetaryBody {
+        case .sun: title = "Sun"
+        case .moon: title = "Moon"
+        case .mercury: title = "Mercury"
+        case .venus: title = "Venus"
+        case .mars: title = "Mars"
+        case .jupiter: title = "Jupiter"
+        case .saturn: title = "Saturn"
+        default: return disk.insetBy(dx: -6, dy: -6)
+        }
+        let base = UIFont.preferredFont(forTextStyle: .caption2)
+        let font = UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: base.pointSize)
+        let text = NSLocalizedString(title, bundle: .module, comment: "Celestial body name")
+        let size = label == .text ? (text as NSString).size(withAttributes: [.font: font]) : CGSize(width: 16, height: 16)
+        let x = point.x > rect.midX ? point.x - radius - 3 - size.width : point.x + radius + 3
+        return disk.union(CGRect(x: x, y: point.y - size.height / 2, width: size.width, height: size.height))
+            .insetBy(dx: -6, dy: -6)
+    }
+
     @ViewBuilder func planetView<Content: View>(
         solarSystemBody: SolarSystemBody,
         @ViewBuilder planetViewGenerator: @escaping (SolarSystemBody, AziEle) -> Content

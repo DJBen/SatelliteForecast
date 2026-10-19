@@ -119,7 +119,6 @@ public struct AllPassesView: View {
         }
     }
 
-    @State private var showsGlobe = false
     @State private var usesSplitLayout = false
     @State private var tabletSelection: AllPassViewNavigation?
     @Environment(\.dynamicTypeSize) private var textSize
@@ -421,10 +420,8 @@ public struct AllPassesView: View {
 
                 SwiftUI.List {
                     SwiftUI.Section {
-                        DisclosureGroup(isExpanded: $showsGlobe) { mapHeader() } label: {
-                            Label(AppLocalization.text("Live orbit globe"), systemImage: "globe")
-                        }
-                        .listRowBackground(AppTheme.surface)
+                        mapHeader()
+                            .listRowBackground(AppTheme.surface)
                     }
 
                     SwiftUI.Section(header: visiblePassHeader) {

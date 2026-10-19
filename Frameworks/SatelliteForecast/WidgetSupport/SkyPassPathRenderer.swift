@@ -15,13 +15,15 @@ public enum SkyPassPathRenderer {
         defer { context.restoreGState() }
         var start = 0
         while start < track.count - 1 {
+            let illuminated = track[start].illuminated && track[start + 1].illuminated
             var end = start + 1
-            while end < track.count - 1 && track[end].illuminated == track[start].illuminated {
+            while end < track.count - 1 && (track[end].illuminated && track[end + 1].illuminated) == illuminated {
                 end += 1
             }
-            let color = track[start].illuminated ? illuminatedColor : unlitColor
+            let color = illuminated ? illuminatedColor : unlitColor
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(lineWidth)
+            context.setLineDash(phase: 0, lengths: illuminated ? [] : [5, 4])
             context.move(to: point(track[start]))
             for index in (start + 1)...end { context.addLine(to: point(track[index])) }
             context.strokePath()
@@ -40,6 +42,21 @@ public enum SkyPassPathRenderer {
                 context.restoreGState()
             }
             start = end
+        }
+        // Keep the transition visible on thumbnails too, where text cannot fit.
+        context.setLineDash(phase: 0, lengths: [])
+        context.setLineWidth(max(1, lineWidth))
+        context.setFillColor(unlitColor.cgColor)
+        context.setStrokeColor(illuminatedColor.cgColor)
+        let radius = max(2.5, lineWidth * 2)
+        for index in 1..<track.count where track[index].illuminated != track[index - 1].illuminated {
+            // Match the pass model: entry uses the last lit sample, exit the first lit sample.
+            let boundary = track[track[index].illuminated ? index : index - 1]
+            guard boundary.elevation >= 0 else { continue }
+            let center = point(boundary)
+            context.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius,
+                width: radius * 2, height: radius * 2))
+            context.drawPath(using: .fillStroke)
         }
     }
 }

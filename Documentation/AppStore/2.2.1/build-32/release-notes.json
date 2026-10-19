@@ -1,0 +1,10 @@
+{
+  "en-US": "Pass charts now clearly distinguish sunlit paths from Earth’s shadow, with labels for shadow entry, shadow exit, and the highest point. Labels are better spaced in sky charts and the planetarium, and direction arrows are smaller. The live orbit globe stays visible in the pass list.",
+  "fr-FR": "Les cartes de passage distinguent clairement les portions éclairées de celles dans l’ombre de la Terre, avec des repères d’entrée et de sortie de l’ombre et du point culminant. Les libellés sont mieux espacés sur les cartes du ciel et dans le planétarium, et les flèches sont plus petites. Le globe orbital reste visible dans la liste des passages.",
+  "es-ES": "Las gráficas de paso distinguen las partes iluminadas de las que están en la sombra de la Tierra, con etiquetas de entrada y salida de la sombra y del punto más alto. Las etiquetas se distribuyen mejor en los mapas celestes y el planetario, y las flechas son más pequeñas. El globo orbital permanece visible en la lista de pasos.",
+  "pt-BR": "Os gráficos de passagem distinguem os trechos iluminados dos que estão na sombra da Terra, com indicações de entrada e saída da sombra e do ponto mais alto. As legendas ficam mais bem distribuídas nos mapas celestes e no planetário, e as setas estão menores. O globo orbital permanece visível na lista de passagens.",
+  "ru": "Графики пролётов теперь чётко различают освещённые участки и участки в тени Земли, с подписями входа в тень, выхода из неё и наивысшей точки. Подписи на картах неба и в планетарии размещены удобнее, а стрелки направления стали меньше. Орбитальный глобус всегда виден в списке пролётов.",
+  "ja": "通過チャートで、太陽に照らされた区間と地球の影に入る区間がより分かりやすくなりました。影への出入りと最高点にラベルを表示します。星図とプラネタリウムのラベルの配置を改善し、方向矢印を小さくしました。通過一覧では軌道の地球儀が常に表示されます。",
+  "ko": "통과 차트에서 햇빛을 받는 구간과 지구 그림자 속 구간을 더 명확히 구분하고, 그림자 진입·이탈 지점과 최고점에 라벨을 표시합니다. 하늘 차트와 플라네타륨의 라벨 배치를 개선하고 방향 화살표를 줄였습니다. 통과 목록에서 궤도 지구본이 항상 표시됩니다.",
+  "zh-Hans": "过境图现在清晰区分受阳光照射和进入地球阴影的轨迹，并标注进入阴影、离开阴影及最高点。优化了星图和天象仪中的标签布局，缩小了方向箭头。过境列表中的实时轨道地球仪始终保持显示。"
+}

@@ -21,6 +21,8 @@ struct SkyChartDynamicIndicatorState: Equatable {
 /// It is only visible when the satellite is currently above horizon.
 struct SkyChartDynamicIndicator: View {
     var state: SkyChartDynamicIndicatorState
+    var labelExclusionZones: (CGRect) -> [CGRect] = { _ in [] }
+    var passPath: (CGRect) -> [PassAnnotationLayout.Segment] = { _ in [] }
 
     @State var snapshotPairAtReferenceDate: SnapshotsAroundPass?
 
@@ -61,22 +63,36 @@ struct SkyChartDynamicIndicator: View {
             GeometryReader { geometry in
                 let rect = geometry.frame(in: .local)
 
-                SkyChartPassLabel(
-                    snapshotPair: snapshotPair,
-                    rect: rect,
-                    modifierFactory: HighlightedPassLabelModifier.curry(shouldHighlight: snapshotPair.first.isIlluminated)
-                ) {
-                    Text(
-                        verbatim: """
-                        ∠\(Self.labelAngleFormatter.string(from: NSNumber(value: snapshotPair.first.position.elev))!)°
-                        \(Self.labelDateFormatter.string(from: Date(julianDate: snapshotPair.first.julianDate)))
-                        """
-                    )
+                let snapshot = snapshotPair.first
+                let annotation = PassAnnotation(id: -10, position: .init(julianDate: snapshot.julianDate,
+                    azim: snapshot.position.azim, elev: snapshot.position.elev), text: """
+                    ∠\(Self.labelAngleFormatter.string(from: NSNumber(value: snapshot.position.elev))!)°
+                    \(Self.labelDateFormatter.string(from: Date(julianDate: snapshot.julianDate)))
+                    """)
+                let font = PassAnnotation.font()
+                let anchor = SkyChartUtils.point(at: AziEle(snapshot.position.azim, snapshot.position.elev), rect: rect)
+                if min(rect.width, rect.height) >= 280,
+                   let placement = placement(for: annotation, anchor: anchor, rect: rect, font: font) {
+                    Path { path in
+                        path.move(to: anchor)
+                        path.addLine(to: CGPoint(x: placement.rect.midX, y: placement.rect.midY))
+                    }.stroke(AppTheme.accent, lineWidth: 0.75)
+                    Text(verbatim: annotation.text)
+                        .font(Font(font)).multilineTextAlignment(.center)
+                        .foregroundStyle(snapshot.isIlluminated ? AppTheme.background : AppTheme.text)
+                        .frame(width: placement.rect.width, height: placement.rect.height)
+                        .background(snapshot.isIlluminated ? AppTheme.accent : AppTheme.surface,
+                            in: RoundedRectangle(cornerRadius: 8))
+                        .position(x: placement.rect.midX, y: placement.rect.midY)
                 }
-                .blurEffectStyle(colorScheme == .light ? .systemMaterialDark : .systemMaterialLight)
-                .vibrancyEffectStyle(.fill)
             }
         }
+    }
+
+    private func placement(for annotation: PassAnnotation, anchor: CGPoint, rect: CGRect, font: UIFont) -> PassAnnotationLayout.Placement? {
+        var layout = PassAnnotationLayout(bounds: rect.insetBy(dx: 4, dy: 4),
+            occupied: labelExclusionZones(rect), path: passPath(rect), circular: true)
+        return layout.place(id: annotation.id, size: annotation.size(font: font), near: anchor)
     }
 
     var body: some View {

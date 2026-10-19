@@ -28,6 +28,123 @@ final class ScreenSnapshotTests: XCTestCase {
         NSTimeZone.default = TimeZone(secondsFromGMT: 0)!
     }
 
+    /// Opt-in evidence uses real station TLEs and keeps all images outside Git.
+    func testShadowTrajectoryReview() async throws {
+        guard ProcessInfo.processInfo.environment["SHADOW_TRAJECTORY_REVIEW"] == "1",
+              ProcessInfo.processInfo.environment["SNAPSHOT_OUTPUT"] != nil else {
+            throw XCTSkip("Use scripts/capture-shadow-trajectories.py with an explicit cache output")
+        }
+        let catalog = try await AppStarCatalog.load()
+        let now = ISO8601DateFormatter().date(from: "2026-09-10T00:00:00Z")!
+        var manifest: [[String: Any]] = []
+        let previousTutorial = UserDefaults.standard.object(forKey: "hasCompletedAllPassesOnboarding")
+        defer { UserDefaults.standard.set(previousTutorial, forKey: "hasCompletedAllPassesOnboarding") }
+        UserDefaults.standard.set(true, forKey: "hasCompletedAllPassesOnboarding")
+        for (station, category, file) in [("iss", SatelliteCategory.iss, "iss.tle"),
+                                           ("tiangong", .tianhe, "tiangong.tle")] {
+            let url = root.appendingPathComponent("SatelliteForecastTests/Fixtures/AppStore/\(file)")
+            let tle = try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline).map(String.init)
+            var fixtures: [Fixture] = []
+            for observer in [LatLonAlt(37.486743, -122.226560, 0), LatLonAlt(-33.87, 151.21, 0),
+                             LatLonAlt(51.51, -0.13, 0)] {
+                fixtures.append(try await Fixture(catalog: catalog, now: now, tle: tle, observer: observer))
+            }
+            for entering in [true, false] {
+                let match = fixtures.lazy.compactMap { fixture -> (Fixture, PassSnapshots)? in
+                    guard let pass = fixture.passes.first(where: { snapshots in
+                        snapshots.pass.visibility == .visible && snapshots.pass.illumination.changes.contains { change in
+                            guard change.datePosition.elev > 10 else { return false }
+                            if case .entersShadow = change { return entering }
+                            return !entering
+                        }
+                    }) else { return nil }
+                    return (fixture, pass)
+                }.first
+                let (fixture, pass) = try XCTUnwrap(match, "Missing \(station) \(entering ? "entry" : "exit") fixture")
+                let context = PassViewContext(passIndex: 0, satelliteInfo: fixture.info,
+                        satelliteCommonName: station == "iss" ? "ISS" : "Tiangong", category: category,
+                        julianDateRange: fixture.range, observer: fixture.observer,
+                        passSnapshots: pass, starManager: catalog,
+                        julianDateProvider: { fixture.now.julianDate })
+                for diameter: CGFloat in [280, 338] {
+                    let chart = fixture.factory.sky(SkyChartContext<EmptyView, EmptyView>(satelliteInfo: fixture.info,
+                        observer: fixture.observer, passSnapshots: pass,
+                        configs: .init(backgroundSkyConfigs: SkyChartDetail.configs(diameter: diameter), showPassInfoLabels: false),
+                        quality: .full, starManager: catalog, julianDateProvider: { fixture.now.julianDate }))
+                    let placed = chart.passAnnotationPlacements(in: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+                    XCTAssertEqual(Set(placed.map(\.id)), Set(PassAnnotation.events(for: pass.pass).map(\.id)),
+                        "Do not hide events when another free position fits at \(diameter) pt")
+                }
+                let view = AnyView(NavigationStack {
+                    fixture.factory.pass(context, isCompassEnabled: false)
+                })
+                try await assertSnapshot(view, name: "shadow-\(station)-\(entering ? "entry" : "exit")-dark",
+                    style: .dark, record: true)
+                XCTAssertEqual(pass.pass.illumination.changes, pass.notableSnapshots.illuminationChanges.map(\.change))
+                if ProcessInfo.processInfo.environment["SHADOW_REVIEW_PLANETARIUM"] == "1" {
+                    let controller = PlanetariumController()
+                    defer { controller.stop() }
+                    controller.view.frame = CGRect(origin: .zero, size: size)
+                    controller.view.contentScaleFactor = 1
+                    controller.configure(context: context, julianDate: pass.pass.culmination.julianDate)
+                    controller.setActive(true)
+                    controller.setMotionEnabled(false)
+                    let renderer = try XCTUnwrap(controller.renderer)
+                    let events = PassAnnotation.events(for: pass.pass)
+                    let boundary = try XCTUnwrap(events.first { event in
+                        guard event.id >= 0 else { return false }
+                        if case .entersShadow = pass.pass.illumination.changes[event.id] { return entering }
+                        return !entering
+                    })
+                    let selected = [boundary] + (entering ? events.filter { $0.id == -1 } : [])
+                    for event in selected {
+                        controller.pointCamera(azimuth: event.position.azim, elevation: min(85, event.position.elev + 4))
+                        try await Task.sleep(for: .milliseconds(400))
+                        let image = try await renderer.snapshot(size: size, scale: 1)
+                        XCTAssertTrue(controller.visiblePassAnnotationIDs.contains(event.id), "Missing planetarium event \(event.id)")
+                        for (index, rect) in controller.visiblePassAnnotationRects.enumerated() {
+                            XCTAssertTrue(controller.view.bounds.contains(rect))
+                            for other in controller.visiblePassAnnotationRects.dropFirst(index + 1) {
+                                XCTAssertFalse(rect.intersects(other))
+                            }
+                        }
+                        let name = event.id == -1 ? "highest" : (entering ? "entry" : "exit")
+                        let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SNAPSHOT_OUTPUT"]!)
+                        try XCTUnwrap(image.pngData()).write(to: folder.appendingPathComponent("planetarium-\(station)-\(name)-dark.png"))
+                    }
+                }
+                if station == "iss" && entering {
+                    let sizes = AnyView(VStack(spacing: 28) {
+                        ForEach([CGFloat(230), 280], id: \.self) { diameter in
+                            fixture.factory.sky(.init(satelliteInfo: fixture.info, observer: fixture.observer,
+                                passSnapshots: pass, configs: .init(showPassInfoLabels: false), quality: .preview,
+                                starManager: catalog, julianDateProvider: { fixture.now.julianDate }))
+                                .frame(width: diameter, height: diameter).padding(24)
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity).background(AppTheme.background))
+                    try await assertSnapshot(sizes, name: "shadow-label-size-boundary-dark", style: .dark, record: true)
+                    let liveContext = SkyChartContext<EmptyView, EmptyView>(satelliteInfo: fixture.info,
+                        observer: fixture.observer, passSnapshots: pass,
+                        configs: .init(backgroundSkyConfigs: SkyChartDetail.configs(diameter: 338), showPassInfoLabels: false),
+                        quality: .full, starManager: catalog, julianDateProvider: { Date().julianDate })
+                    let liveModel = SkyChartModel(state: .init(
+                        julianDateOffset: pass.pass.culmination.julianDate - Date().julianDate))
+                    let liveChart = AnyView(SkyChart(viewModel: liveModel, context: liveContext,
+                        backgroundSkyViewFactory: ViewFactory { fixture.factory.background($0) })
+                        .frame(width: 338, height: 338).padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(AppTheme.background))
+                    try await assertSnapshot(liveChart, name: "shadow-live-position-label-dark", style: .dark, record: true)
+                }
+                manifest.append(["station": station, "transition": entering ? "entry" : "exit",
+                    "tle": tle, "latitude": fixture.observer.lat, "longitude": fixture.observer.lon,
+                    "riseJulianDate": pass.pass.rise.julianDate, "timeZone": "UTC", "appearance": "dark"])
+            }
+        }
+        let output = ProcessInfo.processInfo.environment["SNAPSHOT_OUTPUT"]!
+        try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+            .write(to: URL(fileURLWithPath: output).appendingPathComponent("moments.json"))
+    }
+
     /// Opt-in iPad layout evidence. These are hosted native views on explicit canvases,
     /// separate from phone baselines and from end-to-end simulator screenshots.
     func testIPadUXReview() async throws {
@@ -1748,7 +1865,7 @@ final class ScreenSnapshotTests: XCTestCase {
         host.view.setNeedsLayout()
         host.view.layoutIfNeeded()
         // Allow SwiftUI layout, async star labels and UIKit navigation to settle.
-        try await Task.sleep(for: .milliseconds(name.hasPrefix("observation-") ? 6000 :
+        try await Task.sleep(for: .milliseconds(name.hasPrefix("shadow-") ? 3000 : name.hasPrefix("observation-") ? 6000 :
             ((name.hasPrefix("02-predictions-intro") || name.hasPrefix("19-planetarium") || name.hasPrefix("tutorial-")) ? 2500 : 800)))
         host.view.layoutIfNeeded()
         if let scrollDistance {

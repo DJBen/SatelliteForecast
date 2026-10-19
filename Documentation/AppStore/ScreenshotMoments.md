@@ -167,3 +167,13 @@ unchanged. Evidence remains outside Git at
 `~/Library/Caches/SatelliteForecast/AppStore/2.2.0/2026-10-13-ipad/`;
 the release status and capture guidance are in
 [build 31's review notes](2.2.0/build-31/README.md) and the publishing guide.
+
+## 2.2.1 build 32 patch
+
+The patch retains all six reviewed screenshot slots for both iPhone and iPad in
+all eight locales. Remote comparison confirms the same ordered filenames, sizes,
+checksums and asset tokens as public 2.2.0; all 96 assets are COMPLETE. No observer,
+clock, time zone, weather fixture or pinned TLE inputs changed. The patch-specific
+shadow and annotation review uses separate developer captures recorded in
+[the trajectory review](../DesignReview/ShadowTrajectories-2026-10-18.md). Remote
+inventories remain in `~/Library/Caches/SatelliteForecast/AppStore/2.2.1/build-32/`.
