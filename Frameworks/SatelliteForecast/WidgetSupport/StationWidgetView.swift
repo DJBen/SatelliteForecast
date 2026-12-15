@@ -38,14 +38,7 @@ public struct StationWidgetView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: spaciousText || family == .systemSmall ? 5 : (family == .systemLarge ? 6 : 10)) {
             if !valid {
-                Spacer(minLength: 0)
-                if family != .systemSmall { Image(systemName: "location.circle").font(.title2).foregroundStyle(accent) }
-                Text(text(forecast == nil ? "setup" : "refresh"))
-                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                    .lineLimit(3).minimumScaleFactor(0.75)
-                Text(text("open.short")).font(.caption).foregroundStyle(muted)
-                    .lineLimit(2).minimumScaleFactor(0.75)
-                Spacer(minLength: 0)
+                forecastRecovery
             } else if family == .systemLarge {
                 skyChartContent
             } else if family == .systemSmall && chart {
@@ -59,6 +52,61 @@ public struct StationWidgetView: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .foregroundStyle(MoonstonePalette.text)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // MARK: Forecast recovery
+
+    private var forecastRecovery: some View {
+        let small = family == .systemSmall
+        let medium = family == .systemMedium
+        let title = text(forecast == nil ? "setup" : "refresh")
+        let action = text("open.short")
+        let symbol = Image(systemName: forecast == nil ? "location.circle" : "arrow.clockwise")
+            .font(.system(size: small ? 26 : (medium ? 40 : 56), weight: .medium))
+            .foregroundStyle(accent)
+
+        return ViewThatFits(in: .vertical) {
+            if medium {
+                HStack(spacing: 16) {
+                    symbol
+                    recoveryText(title, action, titleStyle: .title2, actionStyle: .headline)
+                }
+            } else {
+                VStack(spacing: small ? 7 : 16) {
+                    symbol
+                    recoveryText(title, action, titleStyle: small ? .title3 : .title,
+                                 actionStyle: small ? .callout : .title3)
+                }
+            }
+            // Give long translations and larger type the icon's space first.
+            recoveryText(title, action, titleStyle: small ? .title3 : .title2,
+                         actionStyle: small ? .callout : .headline)
+            recoveryText(title, action, titleStyle: .headline, actionStyle: .callout)
+                .dynamicTypeSize(...DynamicTypeSize.large)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: medium ? .leading : .center)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityHint(Text(action))
+    }
+
+    private func recoveryText(_ title: String, _ action: String, titleStyle: Font.TextStyle,
+                              actionStyle: Font.TextStyle) -> some View {
+        let medium = family == .systemMedium
+        return VStack(alignment: medium ? .leading : .center, spacing: family == .systemLarge ? 12 : 6) {
+            Text(title)
+                .font(.system(titleStyle, design: .rounded, weight: .bold))
+            HStack(spacing: 5) {
+                Text(action)
+                if family != .systemSmall {
+                    Image(systemName: "chevron.forward").imageScale(.small)
+                }
+            }
+            .font(.system(actionStyle, design: .rounded, weight: .semibold))
+            .foregroundStyle(accent)
+        }
+        .multilineTextAlignment(medium ? .leading : .center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: Two-row layouts
