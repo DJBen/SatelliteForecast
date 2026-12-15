@@ -741,6 +741,19 @@ final class ScreenSnapshotTests: XCTestCase {
                             typeName: typeName, typeSize: typeSize, state: "future", name: name, family: family,
                             size: size, chart: chart, station: station))
                     }
+                    // Compact recovery cases below exercise the text-only fallback.
+                    // Include roomier frames to review the symbol and action together.
+                    if profile == "regular" {
+                        for state in ["setup", "expired"] {
+                            let cards = try [("small", WidgetFamily.systemSmall, CGSize(width: small, height: small)),
+                                             ("medium", .systemMedium, CGSize(width: wide, height: small)),
+                                             ("large", .systemLarge, CGSize(width: wide, height: tall))].map { name, family, size in
+                                try card(locale: locale, profile: profile, typeName: typeName, typeSize: typeSize,
+                                    state: state, name: name, family: family, size: size, chart: false, station: 25544)
+                            }
+                            rows.append(cards)
+                        }
+                    }
                     try save(rows, name: "\(locale)-\(profile)-\(typeName)")
                 }
             }
